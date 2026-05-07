@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>配送路线异常监控系统</title>
+  
+  <link rel="stylesheet" href="https://unpkg.com/element-plus/dist/index.css">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <link rel="stylesheet" href="css/style.css">
+  
+  <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+  <script src="https://unpkg.com/element-plus"></script>
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
+  <script src="https://unpkg.com/dayjs@1.11.10/dayjs.min.js"></script>
+</head>
+<body>
+  <div id="app">
+    <el-container class="main-container">
+      <el-aside width="220px" class="sidebar">
+        <div class="logo">
+          <el-icon size="24"><MapLocation /></el-icon>
+          <span class="logo-text">配送监控系统</span>
+        </div>
+        
+        <el-menu
+          :default-active="activeMenu"
+          class="sidebar-menu"
+          @select="handleMenuSelect"
+        >
+          <el-menu-item index="dashboard">
+            <el-icon><DataAnalysis /></el-icon>
+            <span>数据概览</span>
+          </el-menu-item>
+          
+          <el-menu-item index="riders">
+            <el-icon><User /></el-icon>
+            <span>骑手管理</span>
+          </el-menu-item>
+          
+          <el-menu-item index="orders">
+            <el-icon><Document /></el-icon>
+            <span>订单管理</span>
+          </el-menu-item>
+          
+          <el-menu-item index="exceptions">
+            <el-icon><Warning /></el-icon>
+            <span>异常监控</span>
+          </el-menu-item>
+        </el-menu>
+      </el-aside>
+      
+      <el-container>
+        <el-header class="header">
+          <div class="header-title">
+            <span>{{ pageTitle }}</span>
+          </div>
+          <div class="header-right">
+            <el-tag type="success" effect="dark">
+              <el-icon><CheckCircle /></el-icon>
+              系统正常
+            </el-tag>
+          </div>
+        </el-header>
+        
+        <el-main class="main-content">
+          <div v-if="activeMenu === 'dashboard'" class="dashboard">
+            <el-row :gutter="20">
+              <el-col :span="6">
+                <el-card class="stat-card">
+                  <div class="stat-icon blue">
+                    <el-icon size="24"><User /></el-icon>
+                  </div>
+                  <div class="stat-content">
+                    <div class="stat-value">{{ dashboardStats.riderCount }}</div>
+                    <div class="stat-label">活跃骑手</div>
+                  </div>
+                </el-card>
+              </el-col>
+              <el-col :span="6">
+                <el-card class="stat-card">
+                  <div class="stat-icon green">
+                    <el-icon size="24"><Document /></el-icon>
+                  </div>
+                  <div class="stat-content">
+                    <div class="stat-value">{{ dashboardStats.totalOrders }}</div>
+                    <div class="stat-label">今日订单</div>
+                  </div>
+                </el-card>
+              </el-col>
+              <el-col :span="6">
+                <el-card class="stat-card">
+                  <div class="stat-icon orange">
+                    <el-icon size="24"><Warning /></el-icon>
+                  </div>
+                  <div class="stat-content">
+                    <div class="stat-value">{{ dashboardStats.exceptionCount }}</div>
+                    <div class="stat-label">异常订单</div>
+                  </div>
+                </el-card>
+              </el-col>
+              <el-col :span="6">
+                <el-card class="stat-card">
+                  <div class="stat-icon red">
+                    <el-icon size="24"><Timer /></el-icon>
+                  </div>
+                  <div class="stat-content">
+                    <div class="stat-value">{{ dashboardStats.pendingExceptions }}</div>
+                    <div class="stat-label">待处理异常</div>
+                  </div>
+                </el-card>
+              </el-col>
+            </el-row>
+            
+            <el-row :gutter="20" style="margin-top: 20px;">
+              <el-col :span="12">
+                <el-card>
+                  <template #header>
+                    <div class="card-header">
+                      <span>异常类型分布</span>
+                    </div>
+                  </template>
+                  <el-table :data="exceptionTypeStats" style="width: 100%">
+                    <el-table-column prop="exception_type" label="异常类型" width="120">
+                      <template #default="scope">
+                        <el-tag :type="getExceptionTypeColor(scope.row.exception_type)">
+                          {{ getExceptionTypeName(scope.row.exception_type) }}
+                        </el-tag>
+                      </template>
+                    </el-table-column>
+                    <el-table-column prop="count" label="数量" align="center">
+                      <template #default="scope">
+                        <el-progress 
+                          :percentage="Math.min((scope.row.count / dashboardStats.exceptionCount) * 100, 100)" 
+                          :stroke-width="10"
+                          :show-text="false"
+                        />
+                        <div style="margin-top: 5px;">{{ scope.row.count }}</div>
+                      </template>
+                    </el-table-column>
+                  </el-table>
+                </el-card>
+              </el-col>
+              
+              <el-col :span="12">
+                <el-card>
+                  <template #header>
+                    <div class="card-header">
+                      <span>最近异常记录</span>
+                      <el-button type="primary" link @click="activeMenu = 'exceptions'">查看全部</el-button>
+                    </div>
+                  </template>
+                  <el-timeline>
+                    <el-timeline-item
+                      v-for="(item, index) in recentExceptions"
+                      :key="item.id"
+                      :timestamp="formatTime(item.created_at)"
+                      placement="top"
+                    >
+                      <el-card class="timeline-card">
+                        <div class="exception-item">
+                          <el-tag :type="getSeverityColor(item.severity)" size="small">
+                            {{ getSeverityName(item.severity) }}
+                          </el-tag>
+                          <span class="exception-type">{{ getExceptionTypeName(item.exception_type) }}</span>
+                        </div>
+                        <p class="exception-desc">{{ item.description }}</p>
+                        <div class="exception-order" v-if="item.order">
+                          订单号: {{ item.order.order_no }}
+                        </div>
+                      </el-card>
+                    </el-timeline-item>
+                  </el-timeline>
+                </el-card>
+              </el-col>
+            </el-row>
+          </div>
+          
+          <div v-else-if="activeMenu === 'riders'" class="riders-page">
+            <el-card>
+              <template #header>
+                <div class="card-header">
+                  <span>骑手列表</span>
+                  <div>
+                    <el-select v-model="riderFilter.status" placeholder="状态筛选" clearable style="width: 120px; margin-right: 10px;">
+                      <el-option label="活跃" value="active" />
+                      <el-option label="非活跃" value="inactive" />
+                      <el-option label="离线" value="offline" />
+                    </el-select>
+                    <el-button type="primary" @click="loadRiders">
+                      <el-icon><Search /></el-icon> 搜索
+                    </el-button>
+                  </div>
+                </div>
+              </template>
+              
+              <el-table :data="riders" style="width: 100%" v-loading="loading.riders">
+                <el-table-column prop="id" label="ID" width="80" />
+                <el-table-column prop="name" label="骑手姓名" width="120" />
+                <el-table-column prop="phone" label="联系电话" width="150" />
+                <el-table-column prop="status" label="状态" width="100">
+                  <template #default="scope">
+                    <el-tag :type="getRiderStatusColor(scope.row.status)">
+                      {{ getRiderStatusName(scope.row.status) }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="stats.totalOrders" label="订单总数" width="100" align="center" />
+                <el-table-column prop="stats.deliveredOrders" label="已完成" width="100" align="center" />
+                <el-table-column prop="stats.exceptionCount" label="异常数量" width="100" align="center">
+                  <template #default="scope">
+                    <el-tag v-if="scope.row.stats.exceptionCount > 0" type="danger">
+                      {{ scope.row.stats.exceptionCount }}
+                    </el-tag>
+                    <span v-else>0</span>
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="200" fixed="right">
+                  <template #default="scope">
+                    <el-button type="primary" link @click="viewRiderOrders(scope.row)">
+                      查看订单
+                    </el-button>
+                    <el-button type="info" link @click="viewRiderDetail(scope.row)">
+                      详情
+                    </el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+              
+              <el-pagination
+                v-model:current-page="riderPagination.page"
+                v-model:page-size="riderPagination.pageSize"
+                :page-sizes="[10, 20, 50]"
+                :total="riderPagination.total"
+                layout="total, sizes, prev, pager, next, jumper"
+                @size-change="loadRiders"
+                @current-change="loadRiders"
+                style="margin-top: 20px; justify-content: flex-end;"
+              />
+            </el-card>
+          </div>
+          
+          <div v-else-if="activeMenu === 'orders'" class="orders-page">
+            <el-card>
+              <template #header>
+                <div class="card-header">
+                  <span>订单列表</span>
+                  <div>
+                    <el-select v-model="orderFilter.status" placeholder="订单状态" clearable style="width: 120px; margin-right: 10px;">
+                      <el-option label="待配送" value="pending" />
+                      <el-option label="配送中" value="delivering" />
+                      <el-option label="已完成" value="delivered" />
+                      <el-option label="已取消" value="cancelled" />
+                    </el-select>
+                    <el-checkbox v-model="orderFilter.hasException" style="margin-right: 10px;">仅显示异常订单</el-checkbox>
+                    <el-button type="primary" @click="loadOrders">
+                      <el-icon><Search /></el-icon> 搜索
+                    </el-button>
+                  </div>
+                </div>
+              </template>
+              
+              <el-table :data="orders" style="width: 100%" v-loading="loading.orders">
+                <el-table-column prop="order_no" label="订单号" width="180" />
+                <el-table-column prop="customer_name" label="客户姓名" width="100" />
+                <el-table-column prop="delivery_address" label="配送地址" min-width="200" show-overflow-tooltip />
+                <el-table-column label="骑手" width="100">
+                  <template #default="scope">
+                    {{ scope.row.rider?.name || '-' }}
+                  </template>
+                </el-table-column>
+                <el-table-column prop="status" label="订单状态" width="100">
+                  <template #default="scope">
+                    <el-tag :type="getOrderStatusColor(scope.row.status)">
+                      {{ getOrderStatusName(scope.row.status) }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column label="异常" width="80" align="center">
+                  <template #default="scope">
+                    <el-tag v-if="scope.row.exceptionCount > 0" type="danger">
+                      有异常
+                    </el-tag>
+                    <span v-else>-</span>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="estimated_delivery_time" label="预计送达" width="160">
+                  <template #default="scope">
+                    {{ formatDateTime(scope.row.estimated_delivery_time) }}
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="150" fixed="right">
+                  <template #default="scope">
+                    <el-button type="primary" link @click="viewOrderDetail(scope.row)">
+                      详情
+                    </el-button>
+                    <el-button type="success" link @click="viewOrderTrack(scope.row)">
+                      轨迹
+                    </el-button>
+                  </template>
+                </el-table-column>
+              </el-table>
+              
+              <el-pagination
+                v-model:current-page="orderPagination.page"
+                v-model:page-size="orderPagination.pageSize"
+                :page-sizes="[10, 20, 50]"
+                :total="orderPagination.total"
+                layout="total, sizes, prev, pager, next, jumper"
+                @size-change="loadOrders"
+                @current-change="loadOrders"
+                style="margin-top: 20px; justify-content: flex-end;"
+              />
+            </el-card>
+          </div>
+          
+          <div v-else-if="activeMenu === 'exceptions'" class="exceptions-page">
+            <el-card>
+              <template #header>
+                <div class="card-header">
+                  <span>异常记录</span>
+                  <div>
+                    <el-select v-model="exceptionFilter.exceptionType" placeholder="异常类型" clearable style="width: 140px; margin-right: 10px;">
+                      <el-option label="路线绕行" value="detour" />
+                      <el-option label="长时间停留" value="long_stay" />
+                      <el-option label="超时配送" value="timeout" />
+                      <el-option label="提前签收" value="early_sign" />
+                      <el-option label="轨迹缺失" value="track_missing" />
+                    </el-select>
+                    <el-select v-model="exceptionFilter.severity" placeholder="严重程度" clearable style="width: 120px; margin-right: 10px;">
+                      <el-option label="低" value="low" />
+                      <el-option label="中" value="medium" />
+                      <el-option label="高" value="high" />
+                      <el-option label="严重" value="critical" />
+                    </el-select>
+                    <el-select v-model="exceptionFilter.status" placeholder="处理状态" clearable style="width: 120px; margin-right: 10px;">
+                      <el-option label="待处理" value="pending" />
+                      <el-option label="处理中" value="processing" />
+                      <el-option label="已解决" value="resolved" />
+                      <el-option label="已忽略" value="dismissed" />
+                    </el-select>
+                    <el-button type="primary" @click="loadExceptions">
+                      <el-icon><Search /></el-icon> 搜索
+                    </el-button>
+                  </div>
+                </div>
+              </template>
+              
+              <el-table :data="exceptions" style="width: 100%" v-loading="loading.exceptions">
+                <el-table-column prop="id" label="ID" width="80" />
+                <el-table-column prop="exception_type" label="异常类型" width="120">
+                  <template #default="scope">
+                    <el-tag :type="getExceptionTypeColor(scope.row.exception_type)">
+                      {{ getExceptionTypeName(scope.row.exception_type) }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="severity" label="严重程度" width="100">
+                  <template #default="scope">
+                    <el-tag :type="getSeverityColor(scope.row.severity)">
+                      {{ getSeverityName(scope.row.severity) }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="description" label="描述" min-width="250" show-overflow-tooltip />
+                <el-table-column label="订单号" width="180">
+                  <template #default="scope">
+                    <el-button type="primary" link @click="viewOrderDetail(scope.row.order)">
+                      {{ scope.row.order?.order_no || '-' }}
+                    </el-button>
+                  </template>
+                </el-table-column>
+                <el-table-column label="骑手" width="100">
+                  <template #default="scope">
+                    {{ scope.row.order?.rider?.name || '-' }}
+                  </template>
+                </el-table-column>
+                <el-table-column prop="status" label="处理状态" width="100">
+                  <template #default="scope">
+                    <el-tag :type="getExceptionStatusColor(scope.row.status)">
+                      {{ getExceptionStatusName(scope.row.status) }}
+                    </el-tag>
+                  </template>
+                </el-table-column>
+                <el-table-column prop="created_at" label="发现时间" width="160">
+                  <template #default="scope">
+                    {{ formatDateTime(scope.row.created_at) }}
+                  </template>
+                </el-table-column>
+                <el-table-column label="操作" width="150" fixed="right">
+                  <template #default="scope">
+                    <el-button type="primary" link @click="viewExceptionDetail(scope.row)">
+                      详情
+                    </el-button>
+                    <el-dropdown @command="(status) => updateExceptionStatus(scope.row, status)">
+                      <el-button type="info" link>
+                        处理 <el-icon><ArrowDown /></el-icon>
+                      </el-button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item command="processing">开始处理</el-dropdown-item>
+                          <el-dropdown-item command="resolved">标记已解决</el-dropdown-item>
+                          <el-dropdown-item command="dismissed">忽略</el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                  </template>
+                </el-table-column>
+              </el-table>
+              
+              <el-pagination
+                v-model:current-page="exceptionPagination.page"
+                v-model:page-size="exceptionPagination.pageSize"
+                :page-sizes="[10, 20, 50]"
+                :total="exceptionPagination.total"
+                layout="total, sizes, prev, pager, next, jumper"
+                @size-change="loadExceptions"
+                @current-change="loadExceptions"
+                style="margin-top: 20px; justify-content: flex-end;"
+              />
+            </el-card>
+          </div>
+        </el-main>
+      </el-container>
+    </el-container>
+    
+    <el-dialog 
+      v-model="dialogs.orderDetail.visible" 
+      title="订单详情" 
+      width="900px"
+      :close-on-click-modal="false"
+    >
+      <el-descriptions :column="2" border v-if="dialogs.orderDetail.data">
+        <el-descriptions-item label="订单号">{{ dialogs.orderDetail.data.order_no }}</el-descriptions-item>
+        <el-descriptions-item label="客户姓名">{{ dialogs.orderDetail.data.customer_name }}</el-descriptions-item>
+        <el-descriptions-item label="联系电话">{{ dialogs.orderDetail.data.customer_phone || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="配送地址">{{ dialogs.orderDetail.data.delivery_address }}</el-descriptions-item>
+        <el-descriptions-item label="骑手">{{ dialogs.orderDetail.data.rider?.name || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="订单状态">
+          <el-tag :type="getOrderStatusColor(dialogs.orderDetail.data.status)">
+            {{ getOrderStatusName(dialogs.orderDetail.data.status) }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="预计送达时间">{{ formatDateTime(dialogs.orderDetail.data.estimated_delivery_time) }}</el-descriptions-item>
+        <el-descriptions-item label="实际送达时间">{{ formatDateTime(dialogs.orderDetail.data.actual_delivery_time) || '-' }}</el-descriptions-item>
+      </el-descriptions>
+      
+      <el-divider />
+      
+      <el-row :gutter="20">
+        <el-col :span="12">
+          <h4>配送统计</h4>
+          <el-descriptions :column="1" border>
+            <el-descriptions-item label="轨迹点数量">
+              {{ dialogs.orderDetail.statistics?.trackPointCount || 0 }}
+            </el-descriptions-item>
+            <el-descriptions-item label="总行驶距离">
+              {{ dialogs.orderDetail.statistics ? (dialogs.orderDetail.statistics.totalDistance / 1000).toFixed(2) : 0 }} km
+            </el-descriptions-item>
+          </el-descriptions>
+        </el-col>
+        <el-col :span="12">
+          <h4>异常记录</h4>
+          <el-table 
+            :data="dialogs.orderDetail.data.exceptions || []" 
+            size="small"
+            v-if="dialogs.orderDetail.data.exceptions?.length > 0"
+          >
+            <el-table-column prop="exception_type" label="类型" width="100">
+              <template #default="scope">
+                <el-tag :type="getExceptionTypeColor(scope.row.exception_type)" size="small">
+                  {{ getExceptionTypeName(scope.row.exception_type) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="severity" label="严重程度" width="80">
+              <template #default="scope">
+                <el-tag :type="getSeverityColor(scope.row.severity)" size="small">
+                  {{ getSeverityName(scope.row.severity) }}
+                </el-tag>
+              </template>
+            </el-table-column>
+            <el-table-column prop="description" label="描述" show-overflow-tooltip />
+          </el-table>
+          <el-empty v-else description="无异常记录" :image-size="60" />
+        </el-col>
+      </el-row>
+      
+      <template #footer>
+        <el-button @click="dialogs.orderDetail.visible = false">关闭</el-button>
+        <el-button type="primary" @click="viewOrderTrack(dialogs.orderDetail.data)">
+          查看轨迹
+        </el-button>
+        <el-button type="success" @click="runExceptionDetection(dialogs.orderDetail.data.id)">
+          重新检测异常
+        </el-button>
+      </template>
+    </el-dialog>
+    
+    <el-dialog 
+      v-model="dialogs.trackMap.visible" 
+      title="配送轨迹" 
+      width="1000px"
+      :close-on-click-modal="false"
+    >
+      <div id="track-map" class="track-map"></div>
+      
+      <el-row v-if="dialogs.trackMap.data" style="margin-top: 15px;">
+        <el-col :span="8">
+          <el-card shadow="never">
+            <div class="legend-item">
+              <div class="legend-dot start"></div>
+              <span>起点</span>
+            </div>
+          </el-card>
+        </el-col>
+        <el-col :span="8">
+          <el-card shadow="never">
+            <div class="legend-item">
+              <div class="legend-dot end"></div>
+              <span>终点</span>
+            </div>
+          </el-card>
+        </el-col>
+        <el-col :span="8">
+          <el-card shadow="never">
+            <div class="legend-item">
+              <div class="legend-line"></div>
+              <span>轨迹路线</span>
+            </div>
+          </el-card>
+        </el-col>
+      </el-row>
+      
+      <template #footer>
+        <el-button @click="closeTrackMap">关闭</el-button>
+      </template>
+    </el-dialog>
+    
+    <el-dialog 
+      v-model="dialogs.exceptionDetail.visible" 
+      title="异常详情" 
+      width="700px"
+      :close-on-click-modal="false"
+    >
+      <el-descriptions :column="1" border v-if="dialogs.exceptionDetail.data">
+        <el-descriptions-item label="异常类型">
+          <el-tag :type="getExceptionTypeColor(dialogs.exceptionDetail.data.exception_type)">
+            {{ getExceptionTypeName(dialogs.exceptionDetail.data.exception_type) }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="严重程度">
+          <el-tag :type="getSeverityColor(dialogs.exceptionDetail.data.severity)">
+            {{ getSeverityName(dialogs.exceptionDetail.data.severity) }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="描述">{{ dialogs.exceptionDetail.data.description }}</el-descriptions-item>
+        <el-descriptions-item label="开始时间">{{ formatDateTime(dialogs.exceptionDetail.data.start_time) || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="结束时间">{{ formatDateTime(dialogs.exceptionDetail.data.end_time) || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="发现时间">{{ formatDateTime(dialogs.exceptionDetail.data.created_at) }}</el-descriptions-item>
+        <el-descriptions-item label="处理状态">
+          <el-tag :type="getExceptionStatusColor(dialogs.exceptionDetail.data.status)">
+            {{ getExceptionStatusName(dialogs.exceptionDetail.data.status) }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="处理备注">{{ dialogs.exceptionDetail.data.handler_note || '暂无' }}</el-descriptions-item>
+      </el-descriptions>
+      
+      <template #footer>
+        <el-button @click="dialogs.exceptionDetail.visible = false">关闭</el-button>
+      </template>
+    </el-dialog>
+    
+    <el-dialog 
+      v-model="dialogs.riderDetail.visible" 
+      title="骑手详情" 
+      width="600px"
+      :close-on-click-modal="false"
+    >
+      <el-descriptions :column="2" border v-if="dialogs.riderDetail.data">
+        <el-descriptions-item label="姓名">{{ dialogs.riderDetail.data.name }}</el-descriptions-item>
+        <el-descriptions-item label="联系电话">{{ dialogs.riderDetail.data.phone || '-' }}</el-descriptions-item>
+        <el-descriptions-item label="状态">
+          <el-tag :type="getRiderStatusColor(dialogs.riderDetail.data.status)">
+            {{ getRiderStatusName(dialogs.riderDetail.data.status) }}
+          </el-tag>
+        </el-descriptions-item>
+        <el-descriptions-item label="注册时间">{{ formatDateTime(dialogs.riderDetail.data.created_at) }}</el-descriptions-item>
+      </el-descriptions>
+      
+      <el-divider />
+      
+      <h4>订单统计</h4>
+      <el-row :gutter="20">
+        <el-col :span="8">
+          <el-statistic title="总订单数" :value="dialogs.riderDetail.orderStats?.total_orders || 0" />
+        </el-col>
+        <el-col :span="8">
+          <el-statistic title="已完成" :value="dialogs.riderDetail.orderStats?.delivered_orders || 0" />
+        </el-col>
+        <el-col :span="8">
+          <el-statistic title="配送中" :value="dialogs.riderDetail.orderStats?.delivering_orders || 0" />
+        </el-col>
+      </el-row>
+      
+      <template #footer>
+        <el-button @click="dialogs.riderDetail.visible = false">关闭</el-button>
+        <el-button type="primary" @click="viewRiderOrders(dialogs.riderDetail.data)">
+          查看订单
+        </el-button>
+      </template>
+    </el-dialog>
+  </div>
+  
+  <script src="js/api.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
